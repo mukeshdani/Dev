@@ -1,0 +1,58 @@
+name: terraform-$(Date:yyyyMMdd)$(Rev:.r)
+
+trigger:
+  branches:
+    include:
+      - main
+      - feature/*
+
+pr:
+  branches:
+    include:
+      - main
+
+parameters:
+  - name: environment
+    displayName: Terraform environment
+    type: string
+    default: dev
+    values:
+      - dev
+      - qa
+      - prod
+  - name: runSecurityScans
+    displayName: Run security scans (Gitleaks/Tfsec/Checkov/Trivy)
+    type: boolean
+    default: true
+  - name: runTerratest
+    displayName: Run Terratest
+    type: boolean
+    default: true
+  - name: azureServiceConnection
+    displayName: Azure service connection
+    type: string
+    default: CLOUD-COE-SVC
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - template: pipelines/templates/security-scans.yml
+    parameters:
+      enabled: ${{ parameters.runSecurityScans }}
+
+  - template: pipelines/templates/terratest.yml
+    parameters:
+      enabled: ${{ parameters.runTerratest }}
+      azureServiceConnection: ${{ parameters.azureServiceConnection }}
+
+  - template: pipelines/templates/terraform-plan.yml
+    parameters:
+      environment: ${{ parameters.environment }}
+      azureServiceConnection: ${{ parameters.azureServiceConnection }}
+
+  - ${{ if eq(variables['Build.SourceBranch'], 'refs/heads/main') }}:
+    - template: pipelines/templates/terraform-apply.yml
+      parameters:
+        environment: ${{ parameters.environment }}
+        azureServiceConnection: ${{ parameters.azureServiceConnection }}

@@ -1,0 +1,30 @@
+parameters:
+  - name: enabled
+    type: boolean
+    default: true
+
+stages:
+  - ${{ if parameters.enabled }}:
+    - stage: SecurityScans
+      displayName: Security scans
+      jobs:
+        - job: Scan
+          displayName: Gitleaks, Tfsec, Checkov and Trivy
+          steps:
+            - checkout: self
+
+            - bash: |
+                docker run --rm -v "$(Build.SourcesDirectory):/repo" zricethezav/gitleaks:latest detect --source=/repo --no-banner --redact
+              displayName: Gitleaks
+
+            - bash: |
+                docker run --rm -v "$(Build.SourcesDirectory):/src" aquasec/tfsec:latest /src/Infra
+              displayName: Tfsec
+
+            - bash: |
+                docker run --rm -v "$(Build.SourcesDirectory):/work" bridgecrew/checkov:latest -d /work/Infra
+              displayName: Checkov
+
+            - bash: |
+                docker run --rm -v "$(Build.SourcesDirectory):/src" aquasec/trivy:latest fs --severity HIGH,CRITICAL --exit-code 1 /src/Infra
+              displayName: Trivy

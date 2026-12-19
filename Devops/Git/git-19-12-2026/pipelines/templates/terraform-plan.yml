@@ -1,0 +1,39 @@
+parameters:
+  - name: environment
+    type: string
+  - name: azureServiceConnection
+    type: string
+
+stages:
+  - stage: TerraformPlan
+    displayName: Terraform plan (${{ parameters.environment }})
+    dependsOn: []
+    jobs:
+      - job: Plan
+        steps:
+          - checkout: self
+          - task: TerraformInstaller@1
+            displayName: Install Terraform
+            inputs:
+              terraformVersion: latest
+          - task: AzureCLI@2
+            displayName: Terraform init and plan
+            inputs:
+              azureSubscription: ${{ parameters.azureServiceConnection }}
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -e
+                if [ -z "$TERRAFORM_ADMIN_PASSWORD" ]; then
+                  echo "TERRAFORM_ADMIN_PASSWORD pipeline variable is required."
+                  exit 1
+                fi
+                cd "$(Build.SourcesDirectory)/Infra/env/${{ parameters.environment }}"
+                terraform init -backend=false
+                terraform validate
+                terraform plan -input=false -out="$(Build.ArtifactStagingDirectory)/${{ parameters.environment }}.tfplan"
+            env:
+              TF_VAR_admin_password: $(TERRAFORM_ADMIN_PASSWORD)
+
+          - publish: $(Build.ArtifactStagingDirectory)/${{ parameters.environment }}.tfplan
+            artifact: ${{ parameters.environment }}-plan

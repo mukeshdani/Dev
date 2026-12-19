@@ -1,0 +1,48 @@
+parameters:
+  - name: environment
+    type: string
+  - name: azureServiceConnection
+    type: string
+
+stages:
+  - stage: TerraformApply
+    displayName: Plan approval and apply (${{ parameters.environment }})
+    jobs:
+      - job: WaitForPlanApproval
+        pool: server
+        steps:
+          - task: ManualValidation@0
+            timeoutInMinutes: 1440
+            inputs:
+              instructions: "Review the ${{ parameters.environment }} Terraform plan artifact, then approve apply."
+              onTimeout: reject
+
+      - deployment: Apply
+        dependsOn: WaitForPlanApproval
+        environment: ${{ parameters.environment }}-apply
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - task: TerraformInstaller@1
+                  displayName: Install Terraform
+                  inputs:
+                    terraformVersion: latest
+                - download: current
+                  artifact: ${{ parameters.environment }}-plan
+
+                - task: AzureCLI@2
+                  displayName: Apply approved plan
+                  inputs:
+                    azureSubscription: ${{ parameters.azureServiceConnection }}
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -e
+                      cd "$(Build.SourcesDirectory)/Infra/env/${{ parameters.environment }}"
+                      terraform init -backend=false
+                      plan_file="$(Pipeline.Workspace)/${{ parameters.environment }}-plan/${{ parameters.environment }}.tfplan"
+                      terraform apply -input=false -auto-approve "$plan_file"
+                  env:
+                    TF_VAR_admin_password: $(TERRAFORM_ADMIN_PASSWORD)
