@@ -1,0 +1,36 @@
+name: First CI Pipeline
+
+# Kab Chalega
+on: 
+    push: 
+        branches: ["main_ui"]
+
+# Kya kaam karna hai
+jobs: # Yeh ek Map/Object hai
+    build-job: 
+        runs-on: ubuntu-latest  # <-- Fresh Virual Machine
+        steps:
+            - name: Code Leke Aana hai Github se is machine k ander
+              uses: actions/checkout@v7 # <--- Ready made action
+            - name: Mukesh Dani
+              run: echo "Hello form github action"
+
+    test-job:
+        needs: build-job
+        runs-on: ubuntu-latest
+        steps:
+            - name: Suraj Dani 
+              run: echo "Hello form Dani..............."
+            - name: Clear
+              run: echo "Hello form Clear..............."
+
+    deploy-job:
+        needs: test-job
+        runs-on: ubuntu-latest
+        steps:
+            - name: Suraj Dani 
+              run: echo "Hello form Dani..............."
+            - name: Clear
+              run: echo "Hello form Clear..............."
+
+

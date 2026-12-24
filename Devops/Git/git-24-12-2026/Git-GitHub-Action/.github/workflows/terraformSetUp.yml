@@ -1,0 +1,29 @@
+# This is a basic workflow to help you get started with Actions
+
+name: Terraform Setup
+
+on:
+  push:
+    branches: [ "main_ui" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run a one-line script
+        run: echo Hello, world!
+        
+      - name: HashiCorp - Setup Terraform
+        uses: hashicorp/setup-terraform@v2.0.3
+        
+      - name: Terraform
+        run: echo "${terraform --version}"
+            
+
+
+
+
+
+        
