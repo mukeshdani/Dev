@@ -1,0 +1,9 @@
+name: "terraform Init"
+description: "This action initializes Terraform in your repository."
+
+runs:
+  using: "composite"
+  steps:
+    - name: code_copy(Checkout)
+      shell: bash
+      run: echo "terraform inititializing..........."

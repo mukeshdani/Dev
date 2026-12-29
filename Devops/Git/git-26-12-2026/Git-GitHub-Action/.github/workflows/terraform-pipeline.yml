@@ -1,0 +1,77 @@
+name: Multi-Env Terraform Pipeline (Dev / UAT / Prod)
+
+# on:
+#   push:
+#     branches: [ "main" ]
+#   pull_request:
+#     branches: [ "main" ]
+#   workflow_dispatch:
+#     inputs:
+#       target_env:
+#         description: "Kaunsa environment run karna hai?"
+#         required: true
+#         type: choice
+#         options:
+#           - all
+#           - dev
+#           - uat
+#           - prod
+#         default: all
+#       run_apply:
+#         description: "Terraform Apply chalana hai?"
+#         required: true
+#         type: boolean
+#         default: false
+
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+  security-events: write
+  id-token: write
+
+jobs:
+  # ---------------- DEV ----------------
+  deploy_dev:
+    name: "DEV Environment"
+    if: github.event_name != 'workflow_dispatch' || inputs.target_env == 'all' || inputs.target_env == 'dev'
+    uses: ./.github/workflows/terraform-template.yml
+    with:
+      environment: dev
+      working_dir: "."              # ya "./envs/dev" agar alag folder hai
+      tfvars_file: "dev.tfvars"
+      tf_version: "1.9.8"
+      run_apply: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.run_apply }}
+    secrets: inherit
+
+  # ---------------- UAT ----------------
+  deploy_uat:
+    name: "UAT Environment"
+    needs: deploy_dev
+    if: always() && (needs.deploy_dev.result == 'success' || needs.deploy_dev.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.target_env == 'all' || inputs.target_env == 'uat')
+    uses: ./.github/workflows/terraform-template.yml
+    with:
+      environment: uat
+      working_dir: "."              # ya "./envs/uat" agar alag folder hai
+      tfvars_file: "uat.tfvars"
+      tf_version: "1.9.8"
+      run_apply: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.run_apply }}
+    secrets: inherit
+
+  # ---------------- PROD ----------------
+  deploy_prod:
+    name: "PROD Environment"
+    needs: deploy_uat
+    if: always() && (needs.deploy_uat.result == 'success' || needs.deploy_uat.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.target_env == 'all' || inputs.target_env == 'prod')
+    uses: ./.github/workflows/terraform-template.yml
+    with:
+      environment: prod
+      working_dir: "."              # ya "./envs/prod" agar alag folder hai
+      tfvars_file: "prod.tfvars"
+      tf_version: "1.9.8"
+      run_apply: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.run_apply }}
+    secrets: inherit

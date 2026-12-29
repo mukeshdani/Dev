@@ -1,0 +1,17 @@
+
+
+name: Testing Pipeline
+
+# on:
+#   push:
+#     branches: [ "main" ]
+
+jobs:
+  build_job:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Testing01
+        run: echo Hello, world!
+      - name: Testing02
+        run: echo "testing"

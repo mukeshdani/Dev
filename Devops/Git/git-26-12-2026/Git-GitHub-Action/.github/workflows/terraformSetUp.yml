@@ -1,0 +1,215 @@
+name: Enterprise Terraform DevSecOps Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch: # Manual trigger option
+
+# Parallel runs ko rokne ke liye taaki Terraform State file lock/corrupt na ho
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: false
+
+# Least-privilege permissions (Security Best Practice)
+permissions:
+  contents: read
+  actions: read          # CodeQL/SARIF upload error fix karne ke liye
+  pull-requests: write
+  security-events: write # GitHub Security tab mein SARIF results dikhane ke liye
+  id-token: write        # Azure OIDC authentication ke liye
+
+env:
+  TF_VERSION: "1.9.8"    # Version pin karna zaroori hai
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  # Agar code kisi subfolder mein hai (e.g., ./infra), toh yahan update karein
+  WORKING_DIR: "."
+
+jobs:
+  # ------------------------------------------------------------------
+  # JOB 1: Code Quality, Secrets Detection & IaC Security Scans
+  # ------------------------------------------------------------------
+  Security_and_Lint:
+    name: "1. Security & Quality Scans"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.WORKING_DIR }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Gitleaks ko full history scan karne ke liye chahiye
+
+      # 1. Secret Scanning (Hardcoded API keys, passwords, tokens pakadne ke liye)
+      - name: Gitleaks Secret Scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      # 2. Formatting Check
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive
+
+      # 3. TFLint (Best practices, syntax errors, deprecated arguments)
+      - name: Setup TFLint
+        uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: latest
+
+      - name: Run TFLint
+        run: |
+          tflint --init
+          tflint -f compact --recursive
+
+      # 4. Checkov (IaC Security & Compliance Scan - CIS, SOC2, HIPAA, etc.)
+      - name: Run Checkov IaC Scan
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: ${{ env.WORKING_DIR }}
+          framework: terraform
+          output_format: cli,sarif
+          output_file_path: console,results.sarif
+          soft_fail: false # High/critical policy fail hone par pipeline rokega
+
+      - name: Upload Checkov SARIF to GitHub Security Tab
+        uses: github/codeql-action/upload-sarif@v4
+        if: always()
+        with:
+          sarif_file: results.sarif
+
+      # 5. Trivy (Misconfiguration & Vulnerability Scan)
+      - name: Run Trivy IaC Config Scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: "config"
+          scan-ref: ${{ env.WORKING_DIR }}
+          severity: "CRITICAL,HIGH"
+          exit-code: "1" # Critical/High issue milne par fail karega
+
+  # ------------------------------------------------------------------
+  # JOB 2: Terraform Init, Validate & Plan
+  # ------------------------------------------------------------------
+  Terraform_Plan:
+    name: "2. Init, Validate & Plan"
+    needs: Security_and_Lint
+    runs-on: ubuntu-latest
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+    defaults:
+      run:
+        working-directory: ${{ env.WORKING_DIR }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Terraform Plan
+        id: plan
+        run: |
+          terraform plan -no-color -out=tfplan
+          terraform show -no-color tfplan > tfplan.txt
+
+      # 6. Upload Plan as Artifact (Sirf 1 din ke liye retain, security ke liye)
+      - name: Upload Plan Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ github.sha }}
+          path: |
+            ${{ env.WORKING_DIR }}/tfplan
+            ${{ env.WORKING_DIR }}/tfplan.txt
+          retention-days: 1
+
+      # 7. PR par Plan ka Output Comment karna (Reviewers ke liye)
+      - name: Comment Plan on Pull Request
+        uses: actions/github-script@v7
+        if: github.event_name == 'pull_request'
+        with:
+          script: |
+            const fs = require('fs');
+            const plan = fs.readFileSync('${{ env.WORKING_DIR }}/tfplan.txt', 'utf8');
+            const truncatedPlan = plan.length > 60000 ? plan.substring(0, 60000) + '\n... (truncated)' : plan;
+            const output = `### Terraform Plan Output\n\`\`\`hcl\n${truncatedPlan}\n\`\`\``;
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: output
+            });
+
+  # ------------------------------------------------------------------
+  # JOB 3: Terraform Apply (Protected Environment + Manual Approval)
+  # ------------------------------------------------------------------
+  Terraform_Apply:
+    name: "3. Terraform Apply (Production)"
+    needs: Terraform_Plan
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    # GitHub Repo Settings -> Environments -> 'production' mein Required Reviewers add karein
+    environment:
+      name: production
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+    defaults:
+      run:
+        working-directory: ${{ env.WORKING_DIR }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Download Plan Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ github.sha }}
+          path: ${{ env.WORKING_DIR }}
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Apply
+        run: terraform apply -auto-approve tfplan
