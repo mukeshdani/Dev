@@ -1,0 +1,30 @@
+name: Dynamic Output
+
+on: workflow_dispatch
+
+jobs: 
+    Build:
+        runs-on: ubuntu-latest
+        outputs:
+            image_tag_mukesh_01: ${{ steps.get_tag_mukesh.outputs.tag }}
+        steps:
+            - name: Output_Varaible_Expose
+              id: get_tag_mukesh
+              run: |
+                NEW_TAG="v1.${{ github.run_number }}.0"
+                echo "tag=$NEW_TAG" >> $GITHUB_OUTPUT
+    
+    deploy: 
+        needs: Build
+        runs-on: ubuntu-latest
+        steps: 
+            - name: Build Tag Ko yaha Use krnege
+              run: echo "Build Job ki value ye haiiiiiiiiii:${{ needs.Build.outputs.image_tag_mukesh_01 }}"
+
+
+
+
+
+
+            
+        

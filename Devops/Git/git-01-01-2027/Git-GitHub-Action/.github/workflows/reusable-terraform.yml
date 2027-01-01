@@ -1,0 +1,46 @@
+name: Reusable Terraform
+
+on: 
+    workflow_call:
+     inputs:
+      env:
+        required: true
+        type: string
+
+jobs:
+  terraform_Init_Fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Copy Code From Repo To Runner
+        uses: actions/checkout@v7
+
+      - name: terraform Setup
+        uses: hashicorp/setup-terraform@v2.0.3
+
+      - name: terraform Init
+        run: terraform init
+
+      - name: terraform fmt
+        run: terraform fmt
+
+  Manual_Approval:
+    needs: terraform_Init_Fmt
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Approved .................................................."
+
+  terraform_Plan:
+    needs: Manual_Approval
+    runs-on: ubuntu-latest
+    steps:
+      - name: Copy Code From Repo To Runner
+        uses: actions/checkout@v7
+
+      - name: terraform Setup
+        uses: hashicorp/setup-terraform@v2.0.3
+
+      - name: terraform Init
+        run: terraform init
+
+      - name: terraform plan
+        run: terraform plan

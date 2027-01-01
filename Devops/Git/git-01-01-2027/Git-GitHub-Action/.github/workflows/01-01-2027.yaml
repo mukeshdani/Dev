@@ -1,0 +1,14 @@
+name: Varaibles and Secrets
+
+on: workflow_dispatch
+
+jobs: 
+    Variable_Secrete:
+        runs-on: ubuntu-latest
+        environment: prod
+        steps:
+            - name: print Secrets and varaibels
+              run: |
+                echo "Secrete Value: ${{ secrets.AZURE_CLIENT_ID }}"
+                echo "varaibels Value: ${{ vars.TEST }}"
+        
